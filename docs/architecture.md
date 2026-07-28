@@ -316,11 +316,14 @@ a WebSocket backed by an in-memory hub (`backend/web/ws.go`, using
 `editing` flag; the hub aggregates participants per user (a user's other
 tabs/devices show as `same_user`) and broadcasts `presence` updates whenever
 the set changes, and `note_saved` to a note's watchers when someone saves it
-successfully. Watches are ACL-checked through `canAccessNote`, the Origin
-header must match the host (cross-site WebSocket hijacking protection), and
-the server pings every 30s to keep connections alive. The SPA uses this to
-show "…is editing now" / "Open in another tab" chips and to warn early about
-edit collisions before the save-time conflict check fires.
+successfully. It also broadcasts **note_created** (single creates and clips)
+and **notes_changed** (imports, restores, sync pushes) to *all* of the
+owner's connections, so sidebars refresh live across browsers and devices.
+Watches are ACL-checked through `canAccessNote`, the Origin header must match
+the host (cross-site WebSocket hijacking protection), and the server pings
+every 30s to keep connections alive. The SPA uses this to show "…is editing
+now" / "Open in another tab" chips, to warn early about edit collisions
+before the save-time conflict check fires, and to keep note lists current.
 
 ## Security posture summary
 

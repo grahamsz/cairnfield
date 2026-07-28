@@ -173,7 +173,9 @@ incoming shares.
 ### Incoming shares
 
 `nativeShare.ts` + the `IncomingShareDialog` implement the web half of
-Android's share sheet (see [android.md](android.md#share-targets-action_send)):
+Android's share sheet (see [android.md](android.md#share-targets-action_send)).
+The dialog offers a title input, a folder picker (moodboard folders marked
+"(board)") **with an inline "New folder" creator**, and a preview:
 
 - `?share_text=…&share_subject=…` — a shared text/link opens the dialog with
   a title input, folder picker (moodboard folders marked "(board)"), and text
@@ -199,19 +201,30 @@ immediately; file sessions are released after the bytes are fetched.
 ## Live presence
 
 `presence.ts` maintains a singleton WebSocket connection to `{base}/ws`
-(lazy connect, exponential-backoff reconnect, watch state resent on
-reconnect). When a note is open, `App` watches it with the editor's current
-dirty state (lifted straight from EditorView's save-status state — content
-change → `editing: true`, save → `false`). The editor shows a presence chip
-next to the save-state chip: "…is editing now" (warning) when another session
-or user is actively editing the same note, "Open in another tab" / "…is
-viewing" otherwise. When a `note_saved` broadcast arrives for the open note,
-the app either quietly reloads it (clean editor + toast "{name} updated this
+(started on login, closed on logout, exponential-backoff reconnect, watch
+state resent on reconnect). When a note is open, `App` watches it with the
+editor's current dirty state (lifted straight from EditorView's save-status
+state — content change → `editing: true`, save → `false`). The editor shows a
+presence chip next to the save-state chip: "…is editing now" (warning) when
+another session or user is actively editing the same note, "Open in another
+tab" / "…is viewing" otherwise. When a `note_saved` broadcast arrives for the
+open note, the app either quietly reloads it (clean editor + toast "{name} updated this
 note") or warns that the next save may conflict (dirty editor). Echoes of the
 tab's own saves are skipped deterministically: every save carries a per-tab
 `editor_id` that the broadcast reflects, and content changes are detected by
 comparing `content_sha256` against the loaded version's `body_sha256` (so
 coalesced autosaves, which keep the version id, still register).
+`note_created` and `notes_changed` broadcasts refresh the sidebar note list
+and the open folder view when this user creates or imports notes on another
+browser or device.
+
+## Navigation and selection model
+
+Opening a note syncs the sidebar folder highlight to the note's folder, and
+navigating to a *different* folder closes the open note (paging within the
+same folder keeps it). This keeps one coherent "current" item: an invisible
+open note from another hierarchy would keep autosave and presence alive on a
+note you can't see.
 
 ## Known loose ends
 

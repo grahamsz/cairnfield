@@ -96,6 +96,7 @@ func (s *Server) apiClipURL(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.wsHub.broadcastNoteCreated(note, cu.User, "")
 	resp := map[string]any{"note": note, "version": version, "asset": asset, "url": s.appPath(fmt.Sprintf("/notes/%s", note.Slug))}
 	if warning != "" {
 		resp["clip_warning"] = warning

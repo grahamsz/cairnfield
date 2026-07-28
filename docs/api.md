@@ -142,6 +142,8 @@ Server → client:
 ```json
 {"type":"presence","note_id":123,"participants":[{"user_id":2,"name":"Bob","email":"b@x","same_user":false,"editing":true,"sessions":1}]}
 {"type":"note_saved","note_id":123,"version_id":456,"title":"T","by_user_id":2,"by_name":"Bob","by_email":"b@x","saved_at":1721320000,"content_sha256":"ab12…","editor_id":"uuid-per-tab"}
+{"type":"note_created","note_id":124,"slug":"abcdefgh","title":"T","folder_path":"/clips","by_user_id":2,"by_name":"Bob","editor_id":"uuid-per-tab"}
+{"type":"notes_changed","editor_id":""}
 {"type":"error","message":"note not accessible"}
 ```
 
@@ -155,6 +157,13 @@ Server → client:
   keeps `version_id` stable, so receivers compare hashes to detect real
   changes. `editor_id` echoes the optional per-tab `editor_id` field accepted
   by `PUT /api/notes/{key}`, letting the saving tab skip its own echo.
+- `note_created` goes to **all of the owner's connections** (not just
+  watchers) when a note is created (`POST /api/notes` with an optional
+  `editor_id`, and the clip endpoints), so other browsers/devices can refresh
+  their note lists live.
+- `notes_changed` goes to all of the owner's connections after bulk changes:
+  imports, backup restores, and offline sync pushes. Clients reload note and
+  folder lists.
 - Watching requires note access (owner or share recipient); inaccessible
   notes are rejected with an `error` message.
 - The server pings every 30s; message read limit is 4 KB.

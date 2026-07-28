@@ -64,6 +64,22 @@ type wsErrorMessage struct {
 	Message string `json:"message"`
 }
 
+type wsNoteCreatedMessage struct {
+	Type       string `json:"type"`
+	NoteID     int64  `json:"note_id"`
+	Slug       string `json:"slug"`
+	Title      string `json:"title"`
+	FolderPath string `json:"folder_path"`
+	ByUserID   int64  `json:"by_user_id"`
+	ByName     string `json:"by_name"`
+	EditorID   string `json:"editor_id"`
+}
+
+type wsNotesChangedMessage struct {
+	Type     string `json:"type"`
+	EditorID string `json:"editor_id"`
+}
+
 type wsConn struct {
 	ws      *websocket.Conn
 	user    store.User
@@ -241,6 +257,49 @@ func noteSavedAt(version store.NoteVersion) time.Time {
 		return version.CreatedAt
 	}
 	return time.Now()
+}
+
+// broadcastToUser sends a message to every connection belonging to a user,
+// regardless of which notes they watch. Used for sidebar-level events like a
+// note created on another device.
+func (h *wsHub) broadcastToUser(userID int64, data []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.conns {
+		if c.user.ID == userID {
+			c.enqueue(data)
+		}
+	}
+}
+
+// broadcastNoteCreated tells all of the owner's connections that a note was
+// created, so other browsers/tabs can refresh their note lists live.
+func (h *wsHub) broadcastNoteCreated(note store.Note, by store.User, editorID string) {
+	data, err := json.Marshal(wsNoteCreatedMessage{
+		Type:       "note_created",
+		NoteID:     note.ID,
+		Slug:       note.Slug,
+		Title:      note.Title,
+		FolderPath: note.FolderPath,
+		ByUserID:   by.ID,
+		ByName:     by.Name,
+		EditorID:   editorID,
+	})
+	if err != nil {
+		return
+	}
+	h.broadcastToUser(note.OwnerUserID, data)
+}
+
+// broadcastNotesChanged tells all of a user's connections that a bulk change
+// (import, restore, offline sync) happened and note/folder lists should be
+// reloaded.
+func (h *wsHub) broadcastNotesChanged(userID int64, editorID string) {
+	data, err := json.Marshal(wsNotesChangedMessage{Type: "notes_changed", EditorID: editorID})
+	if err != nil {
+		return
+	}
+	h.broadcastToUser(userID, data)
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {

@@ -680,6 +680,7 @@ func (s *Server) apiNotes(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			TemplateID     int64  `json:"template_id"`
 			SelectedFolder string `json:"selected_folder"`
+			EditorID       string `json:"editor_id"`
 		}
 		_ = decodeJSON(w, r, &body)
 		note, version, reused, err := s.store.CreateNoteFromTemplate(r.Context(), cu.User.ID, body.TemplateID, body.SelectedFolder)
@@ -689,6 +690,7 @@ func (s *Server) apiNotes(w http.ResponseWriter, r *http.Request) {
 		}
 		if !reused {
 			s.indexCurrent(r.Context(), note, version)
+			s.wsHub.broadcastNoteCreated(note, cu.User, body.EditorID)
 		}
 		writeJSON(w, map[string]any{"note": note, "version": version, "reused": reused})
 	default:
@@ -1149,6 +1151,7 @@ func (s *Server) apiClipHTML(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.wsHub.broadcastNoteCreated(note, cu.User, "")
 	writeJSON(w, map[string]any{"note": note, "version": version, "asset": asset, "url": s.appPath(fmt.Sprintf("/notes/%s", note.Slug))})
 }
 
@@ -1194,6 +1197,7 @@ func (s *Server) apiClipPDF(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.wsHub.broadcastNoteCreated(note, cu.User, "")
 	writeJSON(w, map[string]any{"note": note, "version": version, "asset": asset, "url": s.appPath(fmt.Sprintf("/notes/%s", note.Slug))})
 }
 
@@ -1228,6 +1232,7 @@ func (s *Server) apiClipImage(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.wsHub.broadcastNoteCreated(note, cu.User, "")
 	writeJSON(w, map[string]any{"note": note, "version": version, "asset": asset, "url": s.appPath(fmt.Sprintf("/notes/%s", note.Slug))})
 }
 
@@ -1313,6 +1318,7 @@ func (s *Server) apiImport(w http.ResponseWriter, r *http.Request) {
 				writeAPIError(w, http.StatusBadRequest, err.Error())
 				return
 			}
+			s.wsHub.broadcastNotesChanged(cu.User.ID, "")
 			writeJSON(w, result)
 			return
 		}
@@ -1353,6 +1359,9 @@ func (s *Server) apiImport(w http.ResponseWriter, r *http.Request) {
 	} else if err := importOne(header.Filename, data, time.Now().UTC(), nil); err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if len(imported) > 0 {
+		s.wsHub.broadcastNotesChanged(cu.User.ID, "")
 	}
 	writeJSON(w, map[string]any{"notes": imported, "count": len(imported)})
 }
@@ -2225,6 +2234,7 @@ func (s *Server) apiSyncPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var results []map[string]any
+	created := 0
 	for _, edit := range body.Edits {
 		if edit.Op == "create" {
 			note, version, reused, err := s.store.CreateNoteWithClientID(r.Context(), cu.User.ID, edit.Title, edit.FolderPath, edit.Content, edit.HeaderJSON, edit.ClientID, edit.Encrypted)
@@ -2233,6 +2243,9 @@ func (s *Server) apiSyncPush(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			s.indexCurrent(r.Context(), note, version)
+			if !reused {
+				created++
+			}
 			results = append(results, map[string]any{"op": "create", "client_id": edit.ClientID, "note_id": edit.NoteID, "note": note, "version": version, "reused": reused})
 			continue
 		}
@@ -2245,6 +2258,9 @@ func (s *Server) apiSyncPush(w http.ResponseWriter, r *http.Request) {
 			s.indexCurrent(r.Context(), note, version)
 		}
 		results = append(results, map[string]any{"op": "update", "note_id": edit.NoteID, "client_id": edit.ClientID, "note": note, "version": version, "conflict": conflict})
+	}
+	if created > 0 {
+		s.wsHub.broadcastNotesChanged(cu.User.ID, "")
 	}
 	writeJSON(w, map[string]any{"results": results})
 }

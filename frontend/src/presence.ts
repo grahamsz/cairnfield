@@ -3,7 +3,9 @@ import { appURL } from "./base";
 export type PresenceParticipant = { user_id: number; name: string; email: string; same_user: boolean; editing: boolean; sessions: number };
 export type PresenceMessage = { type: "presence"; note_id: number; participants: PresenceParticipant[] };
 export type NoteSavedMessage = { type: "note_saved"; note_id: number; version_id: number; title: string; by_user_id: number; by_name: string; by_email: string; saved_at: number; content_sha256: string; editor_id: string };
-export type PresenceServerMessage = PresenceMessage | NoteSavedMessage;
+export type NoteCreatedMessage = { type: "note_created"; note_id: number; slug: string; title: string; folder_path: string; by_user_id: number; by_name: string; editor_id: string };
+export type NotesChangedMessage = { type: "notes_changed"; editor_id: string };
+export type PresenceServerMessage = PresenceMessage | NoteSavedMessage | NoteCreatedMessage | NotesChangedMessage;
 
 // Per-tab identifier sent with note saves; the server echoes it in note_saved
 // broadcasts so this tab can skip its own save notifications.
@@ -11,6 +13,8 @@ export const editorID = crypto.randomUUID();
 
 type PresenceHandler = (message: PresenceMessage) => void;
 type NoteSavedHandler = (message: NoteSavedMessage) => void;
+type NoteCreatedHandler = (message: NoteCreatedMessage) => void;
+type NotesChangedHandler = (message: NotesChangedMessage) => void;
 type WatchState = { noteID: number; editing: boolean };
 
 const MIN_RECONNECT_DELAY = 1000;
@@ -21,9 +25,18 @@ class PresenceClient {
   private watchState: WatchState | null = null;
   private presenceHandlers = new Set<PresenceHandler>();
   private noteSavedHandlers = new Set<NoteSavedHandler>();
+  private noteCreatedHandlers = new Set<NoteCreatedHandler>();
+  private notesChangedHandlers = new Set<NotesChangedHandler>();
   private reconnectDelay = MIN_RECONNECT_DELAY;
   private reconnectTimer = 0;
-  private closed = false;
+  private started = false;
+
+  /** Connect eagerly and keep the socket alive for the session. Call once logged in. */
+  start() {
+    if (this.started) return;
+    this.started = true;
+    this.connect();
+  }
 
   watch(noteID: number, editing: boolean) {
     const unchanged = this.watchState?.noteID === noteID && this.watchState.editing === editing;
@@ -46,8 +59,18 @@ class PresenceClient {
     return () => this.noteSavedHandlers.delete(cb);
   }
 
+  onNoteCreated(cb: NoteCreatedHandler) {
+    this.noteCreatedHandlers.add(cb);
+    return () => this.noteCreatedHandlers.delete(cb);
+  }
+
+  onNotesChanged(cb: NotesChangedHandler) {
+    this.notesChangedHandlers.add(cb);
+    return () => this.notesChangedHandlers.delete(cb);
+  }
+
   close() {
-    this.closed = true;
+    this.started = false;
     this.watchState = null;
     window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = 0;
@@ -57,7 +80,7 @@ class PresenceClient {
   }
 
   private connect() {
-    if (this.closed || this.socket) return;
+    if (!this.started || this.socket) return;
     const url = `${location.protocol === "https:" ? "wss://" : "ws://"}${location.host}${appURL("/ws")}`;
     const socket = new WebSocket(url);
     this.socket = socket;
@@ -68,11 +91,11 @@ class PresenceClient {
     socket.onmessage = (event) => this.dispatch(event.data);
     socket.onclose = () => {
       if (this.socket === socket) this.socket = null;
-      if (this.closed || !this.watchState) return;
+      if (!this.started) return;
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = window.setTimeout(() => {
         this.reconnectTimer = 0;
-        if (this.watchState) this.connect();
+        this.connect();
       }, this.reconnectDelay);
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, MAX_RECONNECT_DELAY);
     };
@@ -82,7 +105,7 @@ class PresenceClient {
   private send(message: { type: "watch"; note_id: number; editing: boolean } | { type: "unwatch"; note_id: number }) {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
       // Lazy-connect on first watch; the open handler resends the current watch state.
-      if (this.watchState) this.connect();
+      if (this.watchState) this.start();
       return;
     }
     this.socket.send(JSON.stringify(message));
@@ -98,6 +121,8 @@ class PresenceClient {
     }
     if (message.type === "presence") this.presenceHandlers.forEach((cb) => cb(message));
     else if (message.type === "note_saved") this.noteSavedHandlers.forEach((cb) => cb(message));
+    else if (message.type === "note_created") this.noteCreatedHandlers.forEach((cb) => cb(message));
+    else if (message.type === "notes_changed") this.notesChangedHandlers.forEach((cb) => cb(message));
   }
 }
 

@@ -33,6 +33,8 @@ type wsTestMessage struct {
 	Participants  []wsTestParticipant `json:"participants"`
 	VersionID     int64               `json:"version_id"`
 	Title         string              `json:"title"`
+	Slug          string              `json:"slug"`
+	FolderPath    string              `json:"folder_path"`
 	ByUserID      int64               `json:"by_user_id"`
 	ByName        string              `json:"by_name"`
 	ByEmail       string              `json:"by_email"`
@@ -367,5 +369,67 @@ func TestWSRejectsMismatchedOrigin(t *testing.T) {
 			status = res.StatusCode
 		}
 		t.Fatalf("status = %d, want 403 (err = %v)", status, err)
+	}
+}
+
+func TestWSBroadcastsNoteCreatedToOwnerConnections(t *testing.T) {
+	db, srv, ts := wsTestServer(t)
+	owner := testUser(t, db)
+	connA := wsDial(t, ts, wsSessionToken(t, db, owner.ID))
+	connB := wsDial(t, ts, wsSessionToken(t, db, owner.ID))
+
+	// Create a note through the HTTP API as the owner.
+	body := `{"template_id":0,"selected_folder":"/clips","editor_id":"tab-a"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/notes", strings.NewReader(body))
+	req = req.WithContext(context.WithValue(req.Context(), currentUserKey, currentUser{User: owner}))
+	res := httptest.NewRecorder()
+	srv.apiNotes(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("create status = %d body=%s", res.Code, res.Body.String())
+	}
+	var created struct {
+		Note store.Note `json:"note"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, conn := range []*websocket.Conn{connA, connB} {
+		msg := wsRead(t, conn)
+		if msg.Type != "note_created" {
+			t.Fatalf("type = %q, want note_created (%+v)", msg.Type, msg)
+		}
+		if msg.NoteID != created.Note.ID || msg.Slug != created.Note.Slug {
+			t.Fatalf("note_id/slug = %d/%q, want %d/%q", msg.NoteID, msg.Slug, created.Note.ID, created.Note.Slug)
+		}
+		if msg.FolderPath != "/clips" {
+			t.Fatalf("folder_path = %q, want /clips", msg.FolderPath)
+		}
+		if msg.ByUserID != owner.ID || msg.EditorID != "tab-a" {
+			t.Fatalf("by_user_id/editor_id = %d/%q", msg.ByUserID, msg.EditorID)
+		}
+	}
+}
+
+func TestWSBroadcastsNotesChangedOnImport(t *testing.T) {
+	db, srv, ts := wsTestServer(t)
+	owner := testUser(t, db)
+	conn := wsDial(t, ts, wsSessionToken(t, db, owner.ID))
+
+	// Import a markdown file through the HTTP API as the owner.
+	var buf strings.Builder
+	buf.WriteString("--boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"note.md\"\r\nContent-Type: text/markdown\r\n\r\nhello import\r\n--boundary--\r\n")
+	req := httptest.NewRequest(http.MethodPost, "/api/import", strings.NewReader(buf.String()))
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=boundary")
+	req = req.WithContext(context.WithValue(req.Context(), currentUserKey, currentUser{User: owner}))
+	res := httptest.NewRecorder()
+	srv.apiImport(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("import status = %d body=%s", res.Code, res.Body.String())
+	}
+
+	msg := wsRead(t, conn)
+	if msg.Type != "notes_changed" {
+		t.Fatalf("type = %q, want notes_changed (%+v)", msg.Type, msg)
 	}
 }

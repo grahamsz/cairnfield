@@ -476,6 +476,9 @@ h2 { margin: 0 0 12px; font-size: 16px; }
 .import-file-list span { display: inline-flex; align-items: center; gap: 8px; color: var(--text); overflow-wrap: anywhere; }
 .share-file-thumb { width: 32px; height: 32px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); flex: none; }
 .share-text-preview { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; margin: 0; font-size: 13px; }
+.share-new-folder { display: flex; gap: 6px; align-items: center; }
+.share-new-folder input { flex: 1; }
+.share-new-folder-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; width: fit-content; }
 .segmented { display: inline-flex; gap: 6px; margin-bottom: 12px; }
 .notice.subtle { background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; color: var(--muted); }
 .version-row { min-height: 44px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; }

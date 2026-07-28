@@ -155,6 +155,7 @@ export default function App() {
   const shareHandledRef = useRef(false);
   const versionRef = useRef<NoteVersion | null>(null);
   const versionShaRef = useRef("");
+  const folderViewRef = useRef<{ view: View; folder: string; folderPage: number }>({ view: "editor", folder: "", folderPage: 1 });
 
   const csrf = bootstrap?.csrf || "";
   const user = bootstrap?.user || null;
@@ -343,6 +344,10 @@ export default function App() {
   }, [version]);
 
   useEffect(() => {
+    folderViewRef.current = { view, folder, folderPage };
+  }, [view, folder, folderPage]);
+
+  useEffect(() => {
     const noteID = activeNote?.id || 0;
     presenceDirtyRef.current = false;
     setPresence([]);
@@ -461,6 +466,34 @@ export default function App() {
     void loadFolders().catch((err) => addToast(messageFromError(err), "error"));
   }, [addToast, loadFolders]);
 
+  // Live note lists: the server broadcasts note_created/notes_changed when
+  // this user creates notes on another browser or device (clips, imports,
+  // offline sync), so refresh the sidebar and the open folder view.
+  useEffect(() => {
+    if (!user) return;
+    presenceClient.start();
+    const offCreated = presenceClient.onNoteCreated((message) => {
+      if (message.editor_id === editorID) return;
+      void loadNotes().catch(() => undefined);
+      void loadFolders().catch(() => undefined);
+      const current = folderViewRef.current;
+      if (current.view === "folder" && isInFolderTree(message.folder_path, current.folder || "/")) {
+        void openFolder(current.folder, current.folderPage, "none").catch(() => undefined);
+      }
+    });
+    const offChanged = presenceClient.onNotesChanged((message) => {
+      if (message.editor_id && message.editor_id === editorID) return;
+      void loadNotes().catch(() => undefined);
+      void loadFolders().catch(() => undefined);
+      const current = folderViewRef.current;
+      if (current.view === "folder") void openFolder(current.folder, current.folderPage, "none").catch(() => undefined);
+    });
+    return () => {
+      offCreated();
+      offChanged();
+    };
+  }, [user, loadNotes, loadFolders]);
+
   useEffect(() => {
     if (!user || shareHandledRef.current) return;
     const params = new URLSearchParams(window.location.search);
@@ -568,6 +601,14 @@ export default function App() {
   }
 
   async function openFolder(path: string, page = 1, historyMode: "push" | "replace" | "none" = "push") {
+    // Folder navigation ends the note context: keeping an invisible open note
+    // from another hierarchy leaves autosave/presence running on it and makes
+    // the sidebar show two unrelated "current" items. Paging within the same
+    // folder keeps the note open.
+    if (normalizeFolderPath(path || "/") !== normalizeFolderPath(folder || "/")) {
+      setActiveNote(null);
+      setVersion(null);
+    }
     try {
       const folderRecord = folders.find((item) => normalizeFolderPath(item.path) === normalizeFolderPath(path));
       const displayMode = folderRecord?.display_mode || "list";
@@ -1051,6 +1092,7 @@ export default function App() {
 
   async function logout() {
     await api.logout(csrf);
+    presenceClient.close();
     decryptedTitleCache.current.clear();
     setSecurityUnlock(null);
     setBootstrap({ ...bootstrap!, user: null });
@@ -1166,7 +1208,7 @@ export default function App() {
         </main>
       </div>
       {importRequest ? <ImportApprovalDialog request={importRequest} onCancel={() => setImportRequest(null)} onApprove={() => { const req = importRequest; setImportRequest(null); void importFiles(req.files, req.folderPath); }} /> : null}
-      {shareRequest ? <IncomingShareDialog request={shareRequest} folders={folders} onCancel={() => setShareRequest(null)} onSave={saveShare} /> : null}
+      {shareRequest ? <IncomingShareDialog request={shareRequest} folders={folders} csrf={csrf} onFoldersChanged={loadFolders} addToast={addToast} onCancel={() => setShareRequest(null)} onSave={saveShare} /> : null}
       {partialClip ? <PartialClipDialog clip={partialClip} native={isNativeAndroid()} onKeep={() => void keepPartialClip()} onClipInApp={() => void reclipPartialInApp()} /> : null}
       {securityUnlockOpen ? <PGPUnlockDialog keys={keys} onClose={() => setSecurityUnlockOpen(false)} onUnlocked={(state) => { setSecurityUnlock(state); setSecurityUnlockOpen(false); addToast("PGP key unlocked."); }} addToast={addToast} /> : null}
       <ToastStack toasts={toasts} onDismiss={(id) => setToasts((items) => items.filter((t) => t.id !== id))} />
@@ -1272,7 +1314,7 @@ function ImportApprovalDialog({ request, onCancel, onApprove }: { request: Impor
   );
 }
 
-function IncomingShareDialog({ request, folders, onCancel, onSave }: { request: ShareRequest; folders: FolderRecord[]; onCancel: () => void; onSave: (title: string, folderPath: string, clipPage: boolean) => Promise<void> }) {
+function IncomingShareDialog({ request, folders, csrf, onFoldersChanged, addToast, onCancel, onSave }: { request: ShareRequest; folders: FolderRecord[]; csrf: string; onFoldersChanged: () => Promise<void>; addToast: (message: string, kind?: Toast["kind"]) => number; onCancel: () => void; onSave: (title: string, folderPath: string, clipPage: boolean) => Promise<void> }) {
   const defaultTitle = useMemo(() => {
     if (request.kind === "text") {
       const subject = request.subject.trim();
@@ -1288,6 +1330,8 @@ function IncomingShareDialog({ request, folders, onCancel, onSave }: { request: 
   const sharedURL = useMemo(() => (request.kind === "text" ? firstURL(request.text) : ""), [request]);
   const [clipPage, setClipPage] = useState(Boolean(sharedURL));
   const [saving, setSaving] = useState(false);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderPath, setNewFolderPath] = useState("");
   const folderOptions = useMemo(() => {
     const paths = (folders || []).map((folder) => ({ path: normalizeFolderPath(folder.path), board: folder.display_mode === "moodboard" }));
     const unique = paths.filter((item, index) => paths.findIndex((other) => other.path === item.path) === index && item.path !== "/");
@@ -1305,6 +1349,22 @@ function IncomingShareDialog({ request, folders, onCancel, onSave }: { request: 
   useEffect(() => () => {
     thumbnails.forEach((url) => URL.revokeObjectURL(url));
   }, [thumbnails]);
+
+  async function createNewFolder() {
+    const path = normalizeFolderPath(newFolderPath);
+    if (path === "/" && newFolderPath.trim() === "") return;
+    try {
+      await api.createFolder(csrf, path);
+      await onFoldersChanged();
+      setFolderPath(path);
+      setCreatingFolder(false);
+      setNewFolderPath("");
+      addToast(`Created folder ${path}.`);
+    } catch (err) {
+      addToast(messageFromError(err), "error");
+    }
+  }
+
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="security-dialog" role="dialog" aria-label="Share to cairnfield" onClick={(event) => event.stopPropagation()}>
@@ -1314,6 +1374,15 @@ function IncomingShareDialog({ request, folders, onCancel, onSave }: { request: 
           <option value="/">/</option>
           {folderOptions.map((folder) => <option key={folder.path} value={folder.path}>{folder.board ? `${folder.path} (board)` : folder.path}</option>)}
         </select></label>
+        {creatingFolder ? (
+          <form className="share-new-folder" onSubmit={(event) => { event.preventDefault(); void createNewFolder(); }}>
+            <input value={newFolderPath} autoFocus placeholder="/new/folder/path" onChange={(event) => setNewFolderPath(event.target.value)} />
+            <button type="submit" className="icon-only secondary" title="Create folder" aria-label="Create folder" disabled={!newFolderPath.trim()}><CheckIcon /></button>
+            <button type="button" className="icon-only ghost" title="Cancel" aria-label="Cancel" onClick={() => setCreatingFolder(false)}><XIcon /></button>
+          </form>
+        ) : (
+          <button type="button" className="link share-new-folder-toggle" onClick={() => { setCreatingFolder(true); setNewFolderPath(folderPath === "/" ? "/" : `${folderPath}/`); }}><FolderPlusIcon />New folder</button>
+        )}
         {request.kind === "text" && sharedURL ? (
           <label className="check"><input type="checkbox" checked={clipPage} onChange={(event) => setClipPage(event.target.checked)} />Clip the full page from {sharedURL.length > 60 ? `${sharedURL.slice(0, 57)}…` : sharedURL}</label>
         ) : null}

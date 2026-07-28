@@ -1,5 +1,6 @@
 import type { APIToken, Asset, BackupExport, Bootstrap, EncryptionKey, FolderRecord, MoodboardItem, Note, NoteDetail, NoteSummary, NoteVersion, Share, SyncBootstrap, Template, User } from "./types";
 import { appURL } from "./base";
+import { editorID } from "./presence";
 
 type PageResponse = { notes: NoteSummary[]; page: number; page_size: number; has_more: boolean };
 
@@ -61,7 +62,7 @@ export const api = {
   notes: (folder = "", page = 1, descendants = false) => getJSON<PageResponse>(`/api/notes?${new URLSearchParams({ folder, page: String(page), ...(descendants ? { descendants: "1" } : {}) })}`),
   trash: (page = 1) => getJSON<PageResponse>(`/api/notes?${new URLSearchParams({ trash: "1", page: String(page) })}`),
   starred: (page = 1) => getJSON<PageResponse>(`/api/notes?${new URLSearchParams({ starred: "1", page: String(page) })}`),
-  createNote: (csrf: string, templateID = 0, selectedFolder = "/") => postJSON<{ note: Note; version: NoteVersion; reused: boolean }>("/api/notes", csrf, { template_id: templateID, selected_folder: selectedFolder }),
+  createNote: (csrf: string, templateID = 0, selectedFolder = "/") => postJSON<{ note: Note; version: NoteVersion; reused: boolean }>("/api/notes", csrf, { template_id: templateID, selected_folder: selectedFolder, editor_id: editorID }),
   note: (id: number | string) => getJSON<NoteDetail>(`/api/notes/${id}`),
   saveNote: (csrf: string, id: number, body: { title: string; folder_path: string; content: string; header_json: string; base_version_id: number; client_id: string; is_encrypted: boolean; autosave?: boolean }) =>
     putJSON<{ note: Note; version: NoteVersion; conflict: boolean }>(`/api/notes/${id}`, csrf, body),
