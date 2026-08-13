@@ -18,6 +18,7 @@ built for markdown notes, folders, attachments, search, and private hosting.
 - Zip import and export backups (with full restore)
 - Offline-capable PWA and Android app
 - Browser web-clipper extension
+- MCP endpoint for AI clients (API-token authenticated)
 - Optional OIDC login for existing accounts
 
 ## Run With Docker

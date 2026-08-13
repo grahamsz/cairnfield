@@ -62,6 +62,9 @@ type Options struct {
 type currentUser struct {
 	User store.User
 	CSRF string
+	// Bearer is true when the request was authenticated with an API token
+	// instead of the session cookie. Bearer requests are CSRF-exempt.
+	Bearer bool
 }
 
 type contextKey string
@@ -85,6 +88,8 @@ func (s *Server) Handler() http.Handler {
 	appMux.HandleFunc("/android/cairnfield.apk", s.handleAndroidAPK)
 	// /ws lives outside /api/ so the 15s API request timeout does not kill long-lived connections.
 	appMux.HandleFunc("/ws", s.handleWS)
+	// /mcp is the MCP (Model Context Protocol) endpoint; bearer-token auth, CSRF-exempt.
+	appMux.HandleFunc("/mcp", s.handleMCP)
 	appMux.HandleFunc("/", s.handleSPA)
 	var handler http.Handler = appMux
 	if s.basePath != "" {
@@ -135,6 +140,14 @@ func (s *Server) withCurrentUser(next http.Handler) http.Handler {
 				cu.User = user
 			}
 		}
+		if cu.User.ID == 0 {
+			if raw := bearerToken(r); raw != "" {
+				if user, _, err := s.store.UserByAPITokenHash(r.Context(), store.TokenHash(raw)); err == nil {
+					cu.User = user
+					cu.Bearer = true
+				}
+			}
+		}
 		if c, err := r.Cookie(csrfCookie); err == nil {
 			cu.CSRF = c.Value
 		}
@@ -159,7 +172,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	r = r.WithContext(ctx)
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/"), "/")
-	if r.Method != http.MethodGet && !s.validCSRF(r) && !isClipAPIPath(path) {
+	if r.Method != http.MethodGet && !current(r).Bearer && !s.validCSRF(r) && !isClipAPIPath(path) {
 		writeAPIError(w, http.StatusForbidden, "invalid CSRF token")
 		return
 	}
@@ -258,14 +271,18 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) (currentUse
 	return cu, true
 }
 
-func (s *Server) requireBearerAuth(w http.ResponseWriter, r *http.Request) (currentUser, bool) {
+// bearerToken extracts the raw API token from the Authorization header, or "".
+func bearerToken(r *http.Request) string {
 	header := strings.TrimSpace(r.Header.Get("Authorization"))
 	const prefix = "Bearer "
 	if !strings.HasPrefix(header, prefix) {
-		writeAPIError(w, http.StatusUnauthorized, "bearer token required")
-		return currentUser{}, false
+		return ""
 	}
-	raw := strings.TrimSpace(strings.TrimPrefix(header, prefix))
+	return strings.TrimSpace(strings.TrimPrefix(header, prefix))
+}
+
+func (s *Server) requireBearerAuth(w http.ResponseWriter, r *http.Request) (currentUser, bool) {
+	raw := bearerToken(r)
 	if raw == "" {
 		writeAPIError(w, http.StatusUnauthorized, "bearer token required")
 		return currentUser{}, false
@@ -275,7 +292,7 @@ func (s *Server) requireBearerAuth(w http.ResponseWriter, r *http.Request) (curr
 		writeAPIError(w, http.StatusUnauthorized, "invalid bearer token")
 		return currentUser{}, false
 	}
-	return currentUser{User: user}, true
+	return currentUser{User: user, Bearer: true}, true
 }
 
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (currentUser, bool) {

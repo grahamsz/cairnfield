@@ -7,12 +7,12 @@ All endpoints are relative to the base path (`/` by default, or
 ## Conventions
 
 - **Auth**: session cookie (`cairnfield_session`, HttpOnly, SameSite=Lax) for
-  the SPA; `Authorization: Bearer cairnfield_...` API tokens for the clipper.
-  Handlers marked **auth** require a logged-in user; **admin** requires
-  `is_admin`.
+  the SPA; `Authorization: Bearer cairnfield_...` API tokens for the clipper,
+  the MCP endpoint, and any other API client. Handlers marked **auth** require
+  a logged-in user; **admin** requires `is_admin`.
 - **CSRF**: every non-GET `/api/` request authenticated by cookie must send
   `X-CSRF-Token` matching the readable `cairnfield_csrf` cookie. Exempt:
-  `clip/*` (bearer-auth only).
+  `clip/*` and any request authenticated with a bearer token.
 - **Note keys**: `{key}` accepts either the numeric note ID or the 8-letter
   slug.
 - **Errors**: JSON `{"error": "..."}` with an appropriate status. Every
@@ -203,6 +203,33 @@ refuses, still clip fine on the device).
 `clip/html` accepts **session or bearer** auth so the Android app's in-app
 clip can upload rendered pages with the WebView's session cookie; the other
 clip endpoints stay bearer-only.
+
+## MCP (AI clients)
+
+`POST /mcp` — streamable-HTTP [Model Context
+Protocol](https://modelcontextprotocol.io) endpoint (stateless, JSON
+responses), mounted outside `/api/` like `/ws`. Authenticate with
+`Authorization: Bearer cairnfield_...` (session cookie also works); no CSRF
+header needed. Implemented with `github.com/modelcontextprotocol/go-sdk`;
+tools delegate to the REST handlers above, so versioning, conflicts, indexing
+and websocket broadcasts are identical to the web app.
+
+Tools: `search_notes`, `list_notes`, `list_folders`, `get_note`,
+`create_note`, `update_note` (accepts `base_version_id` for conflict
+detection). Encrypted notes return ciphertext.
+
+Example client config:
+
+```json
+{
+  "mcpServers": {
+    "cairnfield": {
+      "url": "https://your-cairnfield-host.example/mcp",
+      "headers": { "Authorization": "Bearer cairnfield_..." }
+    }
+  }
+}
+```
 
 ## Import and export
 

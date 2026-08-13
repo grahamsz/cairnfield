@@ -90,8 +90,8 @@ Tables:
   `date_format`.
 - **sessions** — `token_hash` (SHA-256 of the cookie token, unique),
   `expires_at`, `last_seen_at`.
-- **api_tokens** — named bearer tokens for the clipper extension, soft-revoked
-  via `revoked_at`, stored hashed.
+- **api_tokens** — named bearer tokens for API clients (clipper extension,
+  MCP, scripts), soft-revoked via `revoked_at`, stored hashed.
 - **folders** — materialized paths (`/journal/2026`), not a tree; hierarchy is
   implicit in the path string. Per-folder `display_mode`
   (`list`/`gallery`/`moodboard`) and `sort_mode`.
@@ -215,10 +215,11 @@ Auth mechanisms:
   TTL, scoped to the base path. Stored as SHA-256 hash.
 - **CSRF** — double-submit: a readable `cairnfield_csrf` cookie is issued on
   every request; non-GET API calls must echo it in `X-CSRF-Token`
-  (constant-time compare). The four `/api/clip/*` mutation endpoints are
-  exempt because they use bearer auth.
+  (constant-time compare). Bearer-authenticated requests are exempt (CSRF
+  targets browsers; tokens are never attached implicitly).
 - **Bearer tokens** — `Authorization: Bearer cairnfield_...` against
-  `api_tokens`, for the browser extension only.
+  `api_tokens`. Accepted everywhere on `/api/` (resolved in
+  `withCurrentUser`) and required by the `/mcp` MCP endpoint.
 
 ### OIDC
 
