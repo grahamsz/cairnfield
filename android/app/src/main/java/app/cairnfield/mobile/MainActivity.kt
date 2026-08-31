@@ -864,7 +864,7 @@ class MainActivity : ComponentActivity() {
                     view.goBack()
                     return
                 }
-                AndroidBackNavigation.noteFallbackUrl(CairnfieldPrefs.serverUrl(this@MainActivity), view?.url)
+                AndroidBackNavigation.fallbackUrl(CairnfieldPrefs.serverUrl(this@MainActivity), view?.url)
                     ?.let {
                         view?.loadUrl(it)
                         return
